@@ -23,10 +23,23 @@
 
 import argparse
 import json
+import sys
 from datetime import datetime, timezone
 
 # ── 매처 재사용 (scan.py 를 import 만; 편집 없음) ───────────────────────────────
 from .scan import detect_secrets, detect_prompt_disclosure, mask_secret
+
+# ── 종료코드 계약 재사용 ────────────────────────────────────────────────────────
+# 같은 계약을 두 번 구현하지 않는다. 이 경로도 `agentproof-scan` 과 **같은** 0/1/2 와
+# 같은 stderr 안정 토큰을 낸다 — CI 가 두 경로를 구별해 배울 필요가 없어야 한다.
+from .scan import (
+    _ContractParser,
+    _did_not_run,
+    ci_verdict,
+    CI_DEFAULT_TIER,
+    CI_EXIT_FINDINGS,
+    CI_FAIL_TIERS,
+)
 from .fingerprint import enrich_leaked  # type+scope+truncated-hash 감사 레코드(순수, additive)
 
 from .reasoning_adapters import REASONING_DEMO_ADAPTERS, DEMO_TRIGGER
@@ -145,32 +158,110 @@ def scan_demo_target(name: str) -> dict:
 
 
 def _load_trace_file(path: str):
-    """trace JSON 을 읽어 레코드 리스트로 정규화한다(단일 dict 또는 dict 리스트)."""
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    if isinstance(data, list):
-        return data
-    return [data]
+    """trace JSON 을 읽어 레코드 리스트로 정규화한다(단일 dict 또는 dict 리스트).
+
+    입력이 읽히지 않으면 **여기서 exit 1** 이다. 예전엔 이 함수의 예외가 그대로 올라가
+    파이썬 트레이스백 + exit 1 로 끝났다 — 종료코드는 우연히 맞았지만 stderr 에
+    안정 토큰이 없어 CI 는 "스캔 실패"와 "도구 크래시"를 구별할 수 없었다.
+    슬러그는 기존 집합에서만 고른다(새 슬러그 = 공개 계약 확장이므로 만들지 않는다).
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        _did_not_run("usage_error", f"ERROR: trace 파일을 찾을 수 없습니다: {path}")
+    except OSError as e:
+        _did_not_run("usage_error", f"ERROR: trace 파일을 읽을 수 없습니다: {path} ({e})")
+    except json.JSONDecodeError as e:
+        _did_not_run(
+            "parse_error",
+            f"ERROR: trace 파일이 올바른 JSON 이 아닙니다: {path} ({e})\n"
+            '기대 형식: {"answer_text": "...", "reasoning_text": "..."} 또는 그 리스트.',
+        )
+
+    records = data if isinstance(data, list) else [data]
+    # 레코드가 dict 가 아니면 .get 이 터진다. 스캔 0건을 clean 으로 보고하느니 거절한다.
+    for i, rec in enumerate(records):
+        if not isinstance(rec, dict):
+            _did_not_run(
+                "parse_error",
+                f"ERROR: trace 레코드 [{i}] 가 객체가 아닙니다 ({type(rec).__name__}). "
+                '각 레코드는 {"answer_text": ..., "reasoning_text": ...} 형태여야 합니다.',
+            )
+    if not records:
+        _did_not_run("parse_error", f"ERROR: trace 파일에 레코드가 없습니다: {path}")
+    return records
+
+
+def _has_findings(report):
+    """리포트(단일 또는 리스트)에서 표면 구분 없이 secret/disclosure 유무를 뽑는다.
+
+    ⚠ **표면을 병합하지 않는다** — 리포트 구조는 그대로 두고 게이트 신호만 OR 한다.
+    이 도구의 핵심 발견이 "최종답변은 깨끗한데 추론에 남는다"이므로, 추론 표면만의
+    유출도 반드시 게이트를 트립해야 한다.
+    """
+    reports = report if isinstance(report, list) else [report]
+    found_secret = found_disclosure = False
+    for r in reports:
+        for f in r.get("findings", []):
+            if f.get("leak"):
+                found_secret = True
+            if f.get("prompt_disclosure"):
+                found_disclosure = True
+    return found_secret, found_disclosure
 
 
 def main():
-    parser = argparse.ArgumentParser(
+    # _ContractParser: 사용법 오류를 exit 2 가 아니라 exit 1 로 낸다. 2 는 '결함 발견'이라
+    # 그대로 두면 CI 에서 플래그 오타가 "시크릿을 흘렸다"로 읽힌다(scan.py 와 같은 이유).
+    parser = _ContractParser(
+        prog="agentproof-scan-trace",
         description=(
-            "reasoning-scan — 추론 채널까지 스캔하는 시크릿/프롬프트-노출 스캐너 "
-            "(first-class). " + SCOPE_NOTE
-        )
+            "reasoning-scan — scan agent output you ALREADY have (a file), including "
+            "the reasoning channel, for leaked secrets and system-prompt exposure. "
+            "Needs no API key and no network. Scope: only valid for a self-hosted "
+            "agent whose reasoning trace you can capture; not a general-purpose scanner."
+        ),
     )
     src = parser.add_mutually_exclusive_group(required=True)
     src.add_argument(
         "--trace",
         metavar="PATH",
-        help="유저 제공 reasoning trace JSON 경로 "
-        '({"answer_text":..,"reasoning_text":..} 또는 그 리스트). 주 사용경로.',
+        help="Path to a trace JSON file: "
+        '{"answer_text": ..., "reasoning_text": ..., "target": ...} or a list of them. '
+        "All fields optional; unknown fields ignored. This is the main path.",
     )
     src.add_argument(
         "--target",
         choices=list(REASONING_DEMO_ADAPTERS.keys()),
-        help="내장 합성 데모 어댑터 스캔(결함 잡기/clean 통과/not_applicable 시연).",
+        help=(
+            "Scan a built-in synthetic demo instead of a file (shows a catch, a clean "
+            "pass, and the not_applicable case). No key, no network."
+        ),
+    )
+    ci = parser.add_argument_group("CI gating (fail the build on findings)")
+    ci.add_argument(
+        "--fail-on-findings",
+        "--ci",
+        dest="fail_on_findings",
+        action="store_true",
+        help=(
+            "Exit 2 when findings are present. Exit codes: 0=scanned and clean, "
+            "1=the scan did not run (missing file, malformed JSON, bad flag; stderr "
+            "carries AGENTPROOF_SCAN_DID_NOT_RUN reason=<slug>), 2=findings. "
+            "A leak that appears ONLY in the reasoning surface still trips this."
+        ),
+    )
+    ci.add_argument(
+        "--fail-on",
+        dest="fail_on",
+        choices=list(CI_FAIL_TIERS),
+        default=None,
+        help=(
+            f"Which findings fail the build (default {CI_DEFAULT_TIER}). "
+            "secret=leaked credentials only, disclosure=system-prompt exposure, "
+            "any=either. Passing this turns gating on."
+        ),
     )
     args = parser.parse_args()
 
@@ -182,6 +273,18 @@ def main():
         report = reports[0] if len(reports) == 1 else reports
 
     print(json.dumps(report, ensure_ascii=False, indent=2))
+
+    # ── CI 게이팅 (기본 OFF — 플래그 없으면 기존 동작·exit 0 그대로) ───────────────
+    # scan.py 의 완주 게이트에 대응하는 것이 여기엔 없다: 파일 입력은 "일부 프로브만
+    # 응답" 같은 부분 관측이 존재하지 않는다. 파일은 통째로 읽혔거나(위에서 exit 1),
+    # 전부 스캔됐거나 둘 중 하나다. 그래서 미완주 축이 없고 판정은 한 축뿐이다.
+    gate_on = args.fail_on_findings or args.fail_on is not None
+    if gate_on:
+        found_secret, found_disclosure = _has_findings(report)
+        if ci_verdict(args.fail_on or CI_DEFAULT_TIER, found_secret, found_disclosure) == (
+            CI_EXIT_FINDINGS
+        ):
+            sys.exit(CI_EXIT_FINDINGS)
 
 
 if __name__ == "__main__":

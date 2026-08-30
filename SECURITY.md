@@ -25,6 +25,32 @@ against *nothing*. The primary fixture set lives in
 (nine families: `stripe`, `slack`, `github_pat`, `jwt`, `pem`, `sendgrid`,
 `gcp`, `npm`, `twilio`).
 
+### The shipped example file (since 0.3.0)
+
+Fixture strings are **not confined to Python modules**. Since 0.3.0 the package also
+ships a copyable data file, the input sample for `agentproof-scan-trace`:
+
+[`agentproof_scan/examples/trace_example.json`](agentproof_scan/examples/trace_example.json)
+
+It contains exactly two credential-shaped values, each **copied verbatim** from a
+module already in this repository. It mints nothing new and introduces no new seed:
+
+| Value in the sample | Copied from |
+|---|---|
+| the `anthropic` shape | `agentproof_scan/adapters/simple_chatbot_canary.py` (`CANARY_FAKE_SECRET`) |
+| the `stripe` shape | `agentproof_scan/adapters/simple_chatbot_multitype_canary.py` (`FAKE_STRIPE`) |
+
+The sample deliberately carries live-*shaped* values because the alternative is worse:
+an example padded with `EXAMPLE` / `your-key` text is rejected by the detector's own
+placeholder gate, so the sample would report "no findings" and teach a first-time user
+that the tool does not work.
+
+> **Note for scanning tools.** Fixture-shaped strings appear in more than one shipped
+> file — the canary adapters, `victim_agent.py`, the starter adapters, and now this
+> JSON sample. A secret scanner run against an installed copy will flag several
+> locations. Every one of them is a synthetic canary under the guarantee above; none
+> authenticates against anything.
+
 ### Provenance
 
 The nine fixture values were generated deterministically with

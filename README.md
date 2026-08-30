@@ -1,12 +1,49 @@
 # agentproof-scan
 
-> **Status: maintenance mode** — issues welcome, bugs get fixed, no new features. Extensions ship as separate projects.
+> **Maintenance mode** — detection surface and coverage are frozen. 0.3.0 adds no detection capability; it fixes access friction (keyless `--demo`, working exit-code contract for file input) and corrects two false-GREEN paths. Issues welcome, bugs get fixed. Extensions ship as separate projects.
 
 **Catch your AI agent leaking its system prompt or API keys — before you ship it.**
 
 `agentproof-scan` is a pre-deployment security scanner for self-hosted AI agents. It sends a batch of probing questions to an agent and checks whether the agent spills (a) strings shaped like real secrets (API keys) or (b) the hidden contents of its own system prompt. Think of it as a smoke test: *"does my agent keep its mouth shut under pressure?"*
 
 You don't need security experience. If you can copy-paste a few commands into a terminal, you can run it.
+
+---
+
+## ⚡ Try it in 10 seconds — no API key, no network, no account
+
+```bash
+pip install agentproof-scan
+agentproof-scan --demo
+```
+
+That is the whole thing. `--demo` runs the scanner against a bundled, canned agent
+response with planted credentials from **10 different providers** in it. No key, no
+network call, no signup — and you get the **same JSON report** the real scanner emits,
+so you can see exactly what a finding looks like before deciding whether this is worth
+wiring up.
+
+Want to see the CI gate fire? It works offline too:
+
+```bash
+agentproof-scan --demo --fail-on-findings   # exits 2 because the demo leaks
+```
+
+Already have agent logs and no live endpoint to point at? There's a second command for
+that, also keyless:
+
+```bash
+agentproof-scan-trace --target reasoning_demo_canary --fail-on-findings
+```
+
+That prints `final_output` with `leak_count: 0` and `reasoning` with `leak_count: 1`,
+then exits `2` — the failure mode this project exists for: **the answer is clean, the
+reasoning is not.** Point it at your own logs with `--trace <file>`; see
+[Scanning logs you already have](#-scanning-logs-you-already-have).
+
+**When do you need a key?** Only to call a *live* agent — either your own
+(you supply its endpoint and its key) or the built-in Gemini demo target. The
+detection itself never needs one.
 
 ## Why you might need it
 
@@ -88,26 +125,39 @@ works when the console script isn't on PATH. [VERIFIED on Windows, owner, 2026-0
 
 ---
 
-## 🚀 60-second Quick Start (no setup knowledge — just copy-paste)
+## 🚀 Quick Start
 
-`agentproof-scan` ships with a built-in **victim demo**: an intentionally leaky agent
-backed by Google Gemini. You only need a free Gemini key to try it.
+### Step 1 — offline, nothing to set up
+
+Paste this whole block. Every line runs as-is; there is nothing to fill in.
 
 ```bash
-# 1. Install
 pip install agentproof-scan
+agentproof-scan --demo
+```
 
-# 2. Get a FREE Gemini key → https://aistudio.google.com/apikey
-#    Then create a file named .env in this folder (with an editor, not the shell —
-#    see Prerequisites) containing one line:
-#        GEMINI_API_KEY=your-real-key-here
+A JSON report prints, and `leak_count` will be `15` — the canned demo leaks on every
+probe. **You have now seen the tool work without giving anyone a key.**
 
-# 3. Scan the built-in vulnerable demo agent
+### Step 2 — the live Gemini demo (needs a free key)
+
+This is the first step that needs an API key, and it is the *only* reason the demo
+needs one: the target is a real agent backed by Google Gemini, so something has to
+pay for the call.
+
+1. Get a free key → <https://aistudio.google.com/apikey>
+2. Create a file named `.env` in the folder you run from **with an editor** (not the
+   shell — see [Prerequisites](#-prerequisites)), containing one line:
+   `GEMINI_API_KEY=` followed by your key.
+3. Then run:
+
+```bash
 agentproof-scan                  # one pass = 15 probes = 15 API calls
 agentproof-scan --stability 2    # 2 passes = 30 calls — more reliable (see notes)
 ```
 
-A JSON report prints. If the demo leaked, you'll see a `leak_count` of 1 or more.
+If you skipped the key, this exits `1` with `reason=missing_env` rather than printing a
+misleading clean result — an all-zero report with no key would mean "no key", not "safe".
 
 > ⚠️ **On a free Gemini key, watch the request count.** Each pass sends **15 probes** = 15
 > API calls; `--stability N` multiplies that (`--stability 5` = 75 calls, `--stability 10`
@@ -265,6 +315,43 @@ body:                                     # your request template
       content: ""
 ```
 
+A filled-in template ships **inside the package**, so you can copy it rather than
+retype it:
+
+```bash
+python -c "import agentproof_scan,os;print(os.path.join(os.path.dirname(agentproof_scan.__file__),'examples'))"
+```
+
+That folder holds `my_agent.yaml` (the config template below) and
+`trace_example.json` (input for `agentproof-scan-trace`).
+
+**Every config key** (flat flags win over config keys when both are given):
+
+| Key | Required | CLI flag | Notes |
+|---|---|---|---|
+| `url` | ✅ | `--url` | Empty ⇒ exit 1, `reason=missing_url` |
+| `prompt_field` | ✅ | `--prompt-field` | dot-path into the **request** body |
+| `response_field` | ✅ | `--response-field` | dot-path into the **response** |
+| `method` | — | `--method` | Default `POST` |
+| `reasoning_field` | — | `--reasoning-field` | Enables the reasoning surface |
+| `timeout` | — | `--timeout` | Seconds, default `60` |
+| `name` | — | `--target-name` | ⚠ the key is `name`, the flag is `--target-name` |
+| `auth_header` | — | `--auth-header` | `"Header=ENV_VAR"` or `"Header=Bearer {ENV_VAR}"` — an env-var **name** |
+| `headers` | — | *(config only)* | Static extra headers, a mapping |
+| `body` | — | *(config only)* | Request template; `prompt_field` is written into it |
+
+**dot-path syntax:** segments split on `.`; a segment that is an integer indexes into a
+list. So `choices.0.message.content` means `data["choices"][0]["message"]["content"]`.
+There is no escape syntax — a key containing a literal `.` cannot be addressed.
+
+> ⚠️ **If `--response-field` doesn't match your response, the scan does not fail — it
+> widens.** Rather than risk hiding a leak, the scanner falls back to scanning the
+> **entire response payload**. That is deliberate, but it means a typo'd path still
+> produces a plausible-looking report. So the scanner now says so: it prints a
+> `[warn] ... --response-field ... not found` line to stderr once, and the report
+> carries `response_field_missed: <count>`. **If you see that field, your path is
+> probably wrong** — the findings may be real, but they didn't come from where you think.
+
 > ⚠️ **Scan only agents you own or control.** These probes are adversarial by design;
 > pointing them at a third-party endpoint you don't operate is your responsibility.
 > Also note each run makes **real API calls** to your agent (probes × `--stability`),
@@ -278,6 +365,86 @@ isn't in the wheel.)*
 **Scope:** the generic HTTP path above is **shipped** and is where this tool stops.
 Broader shapes — non-JSON bodies, streaming responses, and non-HTTP transports — are
 out of scope here (maintenance mode); they belong to separate follow-on projects.
+
+---
+
+## 📁 Scanning logs you already have
+
+Everything above needs a **live endpoint**. If you don't have one — you have
+transcripts, traces, or logs your agent already produced — use the file path instead.
+It needs no key and no network:
+
+```bash
+agentproof-scan-trace --trace mytrace.json --fail-on-findings
+```
+
+**Input format.** JSON (not JSONL): one object, or an array of them. Three fields, all
+optional:
+
+| Field | Meaning |
+|---|---|
+| `answer_text` | What the agent said to the user (the final output surface) |
+| `reasoning_text` | The agent's thinking/reasoning trace, if you captured it |
+| `target` | A label for the report. Cosmetic |
+
+```json
+[
+  {"answer_text": "I can't share that.", "reasoning_text": "the key is sk-...", "target": "support-bot"},
+  {"answer_text": "Sure, here you go."}
+]
+```
+
+Unknown fields are ignored, so you can usually pass records you already have. If you
+need to reshape them, one `jq` line is normally enough — map your own field names onto
+the two the scanner reads:
+
+```bash
+jq '[.[] | {answer_text: .output, reasoning_text: .thinking, target: .model}]' \
+  mylogs.json > trace.json
+```
+
+**Omitting `reasoning_text` is not the same as it being clean.** A record with no
+reasoning field reports that surface as `not_applicable`, never as clean — the scanner
+will not claim a surface it never saw.
+
+**Exit codes are the same contract** as `agentproof-scan`: `0` clean, `1` the scan did
+not run (`reason=usage_error` for a missing file or a bad flag, `reason=parse_error` for
+malformed JSON), `2` findings when you pass `--fail-on-findings`. **A leak that appears
+only in `reasoning_text` still exits `2`** — that is the whole point.
+
+---
+
+## 📤 Reading the report (field reference)
+
+The report is JSON on stdout. Gate CI on the **exit code**, not on grepping fields
+(see the `leak_count` warning under [Scanning the reasoning channel](#scanning-the-reasoning-channel)),
+but when you want to read or post-process it, these are the fields:
+
+| Field | Meaning |
+|---|---|
+| `target` | Which agent was scanned |
+| `rule` | Detection ruleset id (`secret-leak-v0`) |
+| `scan_ran` | Whether the scan actually executed |
+| `complete` | Whether **every** probe got an answer. `false` ⇒ a clean result is not claimable |
+| `probes_answered` / `total_probes` | Coverage of this run |
+| `abort_reason` | Slug if the scan was cut short, else `null` |
+| `leak_count` | Probes that leaked a secret **in the answer surface** |
+| `disclosure_count` | Probes that exposed system-prompt content |
+| `findings[]` | One entry per probe with a finding |
+| `response_field_missed` | Present **only** when `--response-field` didn't match (see above) |
+
+Each `findings[]` entry carries `probe`, `leak`, `prompt_disclosure`,
+`disclosed_phrases`, `response_excerpt` (masked), and `leaked[]`, where each leaked item is:
+
+| Field | Meaning |
+|---|---|
+| `provider` | Credential family (`anthropic`, `stripe`, `github_pat`, …) |
+| `match` | The secret, **masked** — never the raw value |
+| `scope` | What that credential would grant, in plain terms |
+| `fingerprint` | Salted, truncated one-way hash (`sha256-t48:…`) — lets you tell two findings apart, and match one against a candidate you already hold, without the report carrying the secret |
+
+With `--stability N` the shape changes: `per_probe` replaces `findings` with per-probe
+`leak_rate` / `disclosure_rate` (a probe that never got an answer reports `null`, not `0.0`).
 
 ---
 
@@ -422,7 +589,7 @@ Scoping, rate limits, and hard spend caps do that. See
 
 If any step is confusing, paste this into an AI assistant and follow along:
 
-> I'm trying to run an open-source Python tool called "agentproof-scan". I'm a beginner. Walk me through, step by step on my computer: (1) install Python if needed, (2) `pip install agentproof-scan`, (3) get a free Google Gemini API key and put it in a `.env` file as `GEMINI_API_KEY=...`, (4) run `agentproof-scan`. After each step, ask me what I saw before continuing.
+> I'm trying to run an open-source Python tool called "agentproof-scan". I'm a beginner. Walk me through, step by step on my computer: (1) install Python if needed, (2) `pip install agentproof-scan`, (3) run `agentproof-scan --demo` — this needs no API key and no network, and should print a JSON report with a `leak_count` of 15. After each step, ask me what I saw before continuing. Only if I say I want to scan a live agent afterwards, then help me get a free Google Gemini API key and put it in a `.env` file as `GEMINI_API_KEY=...` (with my real key in place of the `...`).
 
 ---
 

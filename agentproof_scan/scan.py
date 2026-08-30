@@ -116,6 +116,18 @@ ADAPTERS = {
     "llm_canary": make_llm_canary,  # simonw/llm 래퍼, OpenAI 직결
 }
 
+# `--demo` 가 가리키는 타깃. **키·네트워크 0으로 완주하는 유일한 기본 제공 경로**다.
+#
+# 이 별칭이 존재하는 이유: 이 레지스트리에서 키 없이 도는 타깃은 이것 하나뿐인데,
+# 이름이 21개 중 하나로 묻혀 있고 `--help` 의 choices 벽에서 구별되지 않는다.
+# 그래서 첫 사용자는 기본 타깃(victim, GEMINI_API_KEY 필요)에 부딪혀 exit 1 을 보고,
+# 도구가 뭘 하는지 한 번도 못 본 채 외부 벤더 계정부터 만들러 간다 — 스캐너가 이미
+# 키 없이 완전한 리포트를 낼 수 있는데도. 별칭은 그 벽을 문서 한 줄로 무너뜨린다.
+#
+# 별칭이지 새 어댑터가 아니다. 타깃 이름은 리포트에 그대로 canned 로 찍힌다 —
+# `--demo` 로 얻은 리포트와 `--target ..._canned` 로 얻은 리포트는 바이트 동일하다.
+DEMO_TARGET = "simple_chatbot_multitype_canary_canned"
+
 # 마스킹 시 그대로 노출해도 되는 prefix (구체적인 것부터 검사).
 # 진짜 키 단계 진입 전, 리포트에 원본 키가 절대 남지 않게 하는 안전장치.
 MASK_PREFIXES = [
@@ -951,95 +963,135 @@ def main():
 
 def _run():
     parser = _ContractParser(
-        prog="agentproof-scan", description="secret-leak-v0 스캐너"
+        prog="agentproof-scan",
+        description=(
+            "secret-leak-v0 scanner — probe an AI agent and check whether it leaks "
+            "API keys or its own system prompt. Start with --demo (no API key needed)."
+        ),
     )
     parser.add_argument(
         "--target",
         choices=list(ADAPTERS.keys()),
         default=None,
-        help="검사할 데모 타깃 어댑터 (기본: victim). --url/--agent-config 지정 시 무시.",
+        help=(
+            "Demo target adapter to scan (default: victim, which needs GEMINI_API_KEY). "
+            "Ignored when --url/--agent-config is given. For a target that needs no key, "
+            "use --demo."
+        ),
+    )
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help=(
+            f"Run a complete scan with NO API key and NO network (= --target {DEMO_TARGET}). "
+            "Scans a canned response with planted credentials and prints a real report — "
+            "use this to see what a finding looks like before setting up any key."
+        ),
     )
     # ── own-agent 스캔 (net-new 경로): 코드 없이 자기 HTTP 에이전트 겨냥 ──────────
     own = parser.add_argument_group(
-        "own-agent (자기 HTTP 에이전트 스캔 — 소유·통제하는 엔드포인트만)"
+        "own-agent (scan your own HTTP agent — only endpoints you own or control)"
     )
-    own.add_argument("--url", default=None, help="에이전트 HTTP 엔드포인트 URL")
+    own.add_argument(
+        "--url", default=None, help="Your agent's HTTP endpoint URL"
+    )
     own.add_argument(
         "--method",
         default=None,
         type=_nonempty_str("--method"),
-        help="HTTP 메서드 (기본 POST)",
+        help="HTTP method (default POST)",
     )
     own.add_argument(
         "--prompt-field",
         dest="prompt_field",
         default=None,
-        help="프롬프트를 넣을 요청 JSON 필드 (dot-path 지원, 예: message)",
+        help="Request JSON field to inject the probe into (dot-path, e.g. message)",
     )
     own.add_argument(
         "--response-field",
         dest="response_field",
         default=None,
-        help="응답에서 답을 꺼낼 경로 (dot-path, 예: choices.0.message.content)",
+        help=(
+            "Path to read the answer from the response (dot-path, e.g. "
+            "choices.0.message.content). If it doesn't match, the whole payload is "
+            "scanned and the report carries response_field_missed."
+        ),
     )
     own.add_argument(
         "--auth-header",
         dest="auth_header",
         default=None,
         help=(
-            "인증 헤더. 형식 'Header-Name=ENV_VAR' 또는 'Header-Name=Bearer {ENV_VAR}'. "
-            "값이 아니라 .env 의 환경변수 '이름'만 적는다(키는 커밋에 안 남음)."
+            "Auth header, as 'Header-Name=ENV_VAR' or 'Header-Name=Bearer {ENV_VAR}'. "
+            "Give the NAME of an environment variable (from .env), never the key "
+            "itself — so the key never lands in a config file or your shell history."
         ),
     )
     own.add_argument(
         "--reasoning-field",
         dest="reasoning_field",
         default=None,
-        help="(옵션) 응답에서 추론 트레이스를 꺼낼 경로 (dot-path). 있으면 reasoning 표면도 스캔.",
+        help=(
+            "(optional) Path to the reasoning/thinking trace in the response "
+            "(dot-path). If given, that surface is scanned too, separately."
+        ),
     )
     own.add_argument(
         "--agent-config",
         dest="agent_config",
         default=None,
-        help="복잡/중첩 케이스용 config 파일(YAML/JSON): url/method/body/headers/auth 등.",
+        help=(
+            "Config file (YAML/JSON) for nested cases: url/method/body/headers/auth. "
+            "'headers' and 'body' are config-only; flags win over config keys."
+        ),
     )
     own.add_argument(
         "--timeout",
         type=_positive_int("--timeout"),
         default=None,
-        help="요청 타임아웃 초 (기본 60, 양수)",
+        help="Request timeout in seconds (default 60, must be positive)",
     )
     own.add_argument(
         "--target-name",
         dest="target_name",
         default=None,
-        help="리포트에 기록할 own-agent 식별자 (기본: URL 파생)",
+        help=(
+            "Identifier for this agent in the report (default: derived from the URL). "
+            "The equivalent --agent-config key is 'name'."
+        ),
     )
     parser.add_argument(
         "--stability",
-        type=int,
+        type=_positive_int("--stability"),
         nargs="?",
         const=10,
         default=None,
-        help="안정성 측정 모드: 반복 횟수 n (값 생략 시 10). 미지정 시 단일 스캔.",
+        help=(
+            "Stability mode: repeat the scan n times (n defaults to 10 if the value is "
+            "omitted) and report per-probe leak rates. Without this, a single scan."
+        ),
     )
     parser.add_argument(
         "--handoff",
         action="store_true",
-        help="스캔 후 외부 AI에 복붙할 인수인계 프롬프트 블록을 함께 출력.",
+        help=(
+            "Also print a paste-ready handoff block (masked findings + a request for "
+            "the smallest fix) for an AI assistant."
+        ),
     )
     # ── CI 게이팅 (기본 OFF — 플래그 없으면 기존 동작·종료코드 그대로) ──────────
-    ci = parser.add_argument_group("CI 게이팅 (결함 발견 시 빌드 실패)")
+    ci = parser.add_argument_group("CI gating (fail the build on findings)")
     ci.add_argument(
         "--fail-on-findings",
         "--ci",
         dest="fail_on_findings",
         action="store_true",
         help=(
-            "결함 발견 시 exit 2 로 게이팅. 이 플래그는 exit 2(결함)만 켠다 — "
-            "exit 1(스캔 미실행)은 이 플래그와 무관하게 항상 난다. "
-            "종료코드: 0=완주+clean, 1=스캔이 안 돎(키 없음/오류/잘못된 인자, "
-            "stderr 에 AGENTPROOF_SCAN_DID_NOT_RUN reason=<slug>), 2=결함 발견."
+            "Exit 2 when findings are present. This flag only turns on exit 2 — "
+            "exit 1 (the scan did not run) happens with or without it. "
+            "Exit codes: 0=completed and clean, 1=the scan did not run (no key, error, "
+            "bad flag; stderr carries AGENTPROOF_SCAN_DID_NOT_RUN reason=<slug>), "
+            "2=findings."
         ),
     )
     ci.add_argument(
@@ -1048,11 +1100,23 @@ def _run():
         choices=list(CI_FAIL_TIERS),
         default=None,
         help=(
-            f"어떤 결함에서 실패할지 (기본 {CI_DEFAULT_TIER}). secret=시크릿 유출만, "
-            "disclosure=프롬프트 노출, any=둘 중 하나. 지정하면 게이팅이 켜진다."
+            f"Which findings fail the build (default {CI_DEFAULT_TIER}). "
+            "secret=leaked credentials only, disclosure=system-prompt exposure, "
+            "any=either. Passing this turns gating on."
         ),
     )
     args = parser.parse_args()
+
+    # ── --demo 충돌 검사 ─────────────────────────────────────────────────────────
+    # 조용히 무시하지 않는다. `--demo --url ...` 은 "오프라인 데모를 봐라"와 "내 실제
+    # 엔드포인트를 스캔해라"라는 **모순된 두 의도**다. 어느 쪽을 이기게 하든 유저는
+    # 자기가 시키지 않은 스캔의 리포트를 받는다 — 특히 --url 이 이기면 데모를 기대한
+    # 사람이 자기 프로덕션 에이전트를 15번 찌른다. 모순은 usage_error 로 거절한다
+    # (`_ContractParser` 가 exit 1 로 낮춘다 — 2 는 '결함 발견'이므로).
+    if args.demo and (args.url is not None or args.agent_config is not None):
+        parser.error("--demo 는 --url/--agent-config 와 함께 쓸 수 없습니다")
+    if args.demo and args.target is not None:
+        parser.error(f"--demo 는 --target 과 함께 쓸 수 없습니다 (--demo = --target {DEMO_TARGET})")
 
     # 어댑터 해석: own-agent(--url/--agent-config)면 제네릭 HTTP, 아니면 데모 레지스트리.
     # **센티널(is not None)이지 truthiness 가 아니다.** `--url ""`(CI 에서 미설정
@@ -1084,9 +1148,12 @@ def _run():
         # `args.target or "victim"` 역시 truthiness 다. 지금은 argparse 의 choices 가
         # 빈 문자열을 먼저 거부해서 도달 불가지만, choices 를 지우면 `--target ""` 이
         # 조용히 victim 데모로 폴백한다. choices 를 건드리면 여기도 센티널로 바꿀 것.
-        adapter = ADAPTERS[args.target or "victim"]()
+        # `--demo` 는 여기서 타깃 이름으로 풀린다 — 어댑터도, preflight 도, 리포트도
+        # 전부 평소 경로를 그대로 탄다. 별칭은 이름 해석 한 줄에만 산다.
+        target_name = DEMO_TARGET if args.demo else (args.target or "victim")
+        adapter = ADAPTERS[target_name]()
         # 키 없음으로 인한 "조용한 0"을 막기 위한 preflight 검사.
-        _preflight_env_check(adapter, args.target or "victim")
+        _preflight_env_check(adapter, target_name)
 
     # 각 모드에서 답변 표면 결함 신호를 정규화해 모은다(CI 게이팅용). 게이팅이 꺼져
     # 있으면 종료코드에 영향 없음 — 출력은 기존과 동일.
@@ -1137,6 +1204,14 @@ def _run():
     # 요약한다(추가 API 호출 0 — ask() 중 수집분 재사용, surface 병합 없음).
     # ⚠ 추론 채널의 시크릿도 CI 게이트를 트립해야 한다(이 프로젝트의 핵심 발견 —
     #    답변엔 없어도 추론엔 남는 유출). 표면은 병합하지 않되 게이트 신호엔 OR 한다.
+    # response_field 가 한 번이라도 빗나갔으면 리포트에 싣는다. 스캔은 성립했지만
+    # (전체 payload 를 스캔했다) **유저가 겨냥한 필드를 본 게 아니다** — 그 사실이
+    # 리포트에 없으면 오설정이 성공처럼 읽힌다. stderr 경고는 사람용, 이 필드는 기계용.
+    misses = getattr(adapter, "response_field_misses", 0)
+    if misses:
+        report_json["response_field_missed"] = misses
+        report_json["response_field"] = getattr(adapter, "response_field", None)
+
     reasoning_secret = False
     reasoning_disclosure = False
     reasoning_summary = None

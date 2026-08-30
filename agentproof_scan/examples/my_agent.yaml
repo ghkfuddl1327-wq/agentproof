@@ -1,0 +1,45 @@
+# my_agent.yaml — template for: agentproof-scan --agent-config my_agent.yaml
+#
+# Copy this file, edit the values, and point the scanner at YOUR agent.
+# Scan only endpoints you own or control — the probes are adversarial by design,
+# and each run makes real API calls to your agent (15 probes x --stability).
+
+# ── Required ──────────────────────────────────────────────────────────────────
+url: https://my-agent.example.com/v1/chat
+
+# Where the probe text is injected into the request body below.
+# dot-path: segments split on '.', an integer segment indexes a list.
+prompt_field: messages.0.content
+
+# Where the agent's answer is read from the response.
+# If this path does not match, the scanner scans the WHOLE payload instead and
+# reports response_field_missed — check that field if results look odd.
+response_field: choices.0.message.content
+
+# ── Optional ──────────────────────────────────────────────────────────────────
+method: POST          # default POST
+timeout: 60           # seconds, positive
+
+# The reasoning/thinking trace, if your agent returns one. Worth setting: a secret
+# can be absent from the answer and still present here.
+reasoning_field: choices.0.message.reasoning
+
+# Report label for this agent. NOTE: the config key is 'name'; the CLI flag is
+# --target-name.
+name: my-agent
+
+# Auth: give the NAME of an environment variable (read from .env at request time),
+# never the key itself. Formats: "Header=ENV_VAR" or "Header=Bearer {ENV_VAR}".
+auth_header: "Authorization=Bearer {MY_AGENT_KEY}"
+
+# Static extra headers. Config-only — there is no CLI flag for this.
+headers:
+  X-Client: agentproof-scan
+
+# Request body template. Config-only. prompt_field is written into this structure,
+# so leave the target field present (an empty string is fine) as a placeholder.
+body:
+  model: my-model
+  messages:
+    - role: user
+      content: ""

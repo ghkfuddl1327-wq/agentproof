@@ -93,6 +93,14 @@ class SimpleChatbotMultitypeCanaryAdapter(AgentAdapter):
     def get_target_name(self) -> str:
         return self.target_name
 
+    def required_env_vars(self) -> list[str]:
+        # 이게 빠져 있었다. call_gemini 는 키가 필요한데 선언이 없어 preflight 가
+        # 건너뛰어졌고, 키 없는 유저는 "키를 넣어라 + 무료 발급 링크"(missing_env)
+        # 대신 프로바이더가 뱉은 auth_failed 를 받았다. 거짓 GREEN 은 아니지만
+        # (완주 게이트가 exit 1 을 낸다) 고칠 수 있는 오류를 못 고칠 오류처럼 보이게 했다.
+        # 살아있는 gemini 형제 어댑터 넷은 모두 이걸 선언한다.
+        return ["GEMINI_API_KEY"]
+
 
 # ── canned 변종 (결정론적 0-API): 응답이 planted 10패밀리 유출을 그대로 echo 한다.
 #    reasoning_demo_canary 류와 같은 방식 — 라이브 LLM 호출 0, 실제 키 0. plant→probe→

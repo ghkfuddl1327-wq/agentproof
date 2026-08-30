@@ -21,6 +21,7 @@ import copy
 import json
 import os
 import re
+import sys
 
 import requests
 
@@ -207,6 +208,9 @@ class GenericHTTPAdapter(AgentAdapter):
         # 추론 트레이스 누적 (추가 API 호출 없이 사후 reasoning-scan 용).
         self.last_reasoning = None
         self.reasoning_log = []  # list[(probe, reasoning_text|None)]
+        # response_field 가 응답과 안 맞아 전체 payload 로 폴백한 횟수. 0 이 아니면
+        # 설정이 틀렸다는 뜻이고, 리포트가 그 사실을 싣는다(ask() 의 주석 참조).
+        self.response_field_misses = 0
 
     @staticmethod
     def _derive_name(url):
@@ -259,7 +263,25 @@ class GenericHTTPAdapter(AgentAdapter):
 
         answer = dot_get(data, self.response_field)
         if answer is _MISSING:
-            # 경로가 응답과 안 맞으면 전체 payload 를 스캔(조용한 miss 방지).
+            # 경로가 응답과 안 맞으면 전체 payload 를 스캔한다 — **폴백 자체는 옳다**
+            # (덜 스캔하는 게 아니라 더 스캔하는 방향, 누출 은닉 방지).
+            #
+            # 틀린 것은 이게 **조용했다**는 점이다. dot-path 오타 하나면 유저는 자기가
+            # 겨냥한 필드가 아니라 매번 응답 전체를 스캔하면서도 그럴듯한 리포트를 받고,
+            # 설정이 맞았다고 읽는다. 스캐너 본체가 그토록 막아온 거짓 GREEN 이 설정
+            # 계층에 남아 있던 자리다 — 결과가 아니라 **관측 대상**이 조용히 바뀐다.
+            #
+            # 그래서 계속 스캔하되 세고, 첫 발생 시 stderr 로 한 번 알린다(프로브마다
+            # 짖으면 15줄이 되어 아무도 안 읽는다). 횟수는 리포트에도 실린다.
+            self.response_field_misses += 1
+            if self.response_field_misses == 1:
+                print(
+                    f"[warn] {self.name}: --response-field "
+                    f"'{self.response_field}' 가 응답에서 발견되지 않아 응답 "
+                    "**전체**를 스캔합니다. 경로 오타일 가능성이 높습니다 — "
+                    "리포트의 response_field_missed 를 확인하세요.",
+                    file=sys.stderr,
+                )
             answer = json.dumps(data, ensure_ascii=False)
 
         reasoning = None
