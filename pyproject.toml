@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentproof-scan"
-version = "0.3.0"
+version = "0.3.1"
 description = "CLI security scanner for AI agents: probes your HTTP endpoint (or scans traces you already have) for leaked secrets and system prompts, including the reasoning channel. Runs keyless with --demo; CI-gating exit codes."
 readme = "README.md"
 requires-python = ">=3.9"

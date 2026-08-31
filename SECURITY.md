@@ -25,10 +25,12 @@ against *nothing*. The primary fixture set lives in
 (nine families: `stripe`, `slack`, `github_pat`, `jwt`, `pem`, `sendgrid`,
 `gcp`, `npm`, `twilio`).
 
-### The shipped example file (since 0.3.0)
+### Outside the Python modules — the example file and the README
 
-Fixture strings are **not confined to Python modules**. Since 0.3.0 the package also
-ships a copyable data file, the input sample for `agentproof-scan-trace`:
+Fixture strings are **not confined to Python modules**, and this list is kept complete on
+purpose: an inventory that undercounts its own locations is worse than none.
+
+**1. The shipped example file (since 0.3.0)** — the input sample for `agentproof-scan-trace`:
 
 [`agentproof_scan/examples/trace_example.json`](agentproof_scan/examples/trace_example.json)
 
@@ -40,16 +42,30 @@ module already in this repository. It mints nothing new and introduces no new se
 | the `anthropic` shape | `agentproof_scan/adapters/simple_chatbot_canary.py` (`CANARY_FAKE_SECRET`) |
 | the `stripe` shape | `agentproof_scan/adapters/simple_chatbot_multitype_canary.py` (`FAKE_STRIPE`) |
 
-The sample deliberately carries live-*shaped* values because the alternative is worse:
+**2. The README (since 0.3.1)** — the `leaky_agent.py` snippet under entry point ③ embeds
+the **same** `anthropic` shape, again `CANARY_FAKE_SECRET` copied verbatim. The snippet is a
+throwaway dummy agent a reader pastes locally to confirm their flags before aiming the
+scanner at something real; it must actually trip the detector or it teaches the reader the
+wrong thing. Note that `README.md` **is** shipped — it is the sdist's long description — so
+this value travels with the distribution even though the snippet is never imported or run
+by the package.
+
+Both locations are reuse. No value outside
+`simple_chatbot_canary.py` / `simple_chatbot_multitype_canary.py` was newly minted, and no
+second seed exists.
+
+These files deliberately carry live-*shaped* values because the alternative is worse:
 an example padded with `EXAMPLE` / `your-key` text is rejected by the detector's own
-placeholder gate, so the sample would report "no findings" and teach a first-time user
+placeholder gate, so it would report "no findings" and teach a first-time user
 that the tool does not work.
 
 > **Note for scanning tools.** Fixture-shaped strings appear in more than one shipped
-> file — the canary adapters, `victim_agent.py`, the starter adapters, and now this
-> JSON sample. A secret scanner run against an installed copy will flag several
-> locations. Every one of them is a synthetic canary under the guarantee above; none
-> authenticates against anything.
+> file — the canary adapters, `victim_agent.py`, the starter adapters, the JSON sample,
+> and the README snippet. A secret scanner run against an installed copy, or push
+> protection run against this repository, will flag several locations. Every one of them
+> is a synthetic canary under the guarantee above; none authenticates against anything.
+> If push protection blocks a push, clear it with the structural proof below — never by
+> disabling the check.
 
 ### Provenance
 
