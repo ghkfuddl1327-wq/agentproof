@@ -35,6 +35,7 @@ jobs:
           fi
           agentproof-scan \
             --url "$AGENT_URL" \
+            --allow-remote \
             --prompt-field message \
             --response-field reply \
             --auth-header "Authorization=Bearer {MY_AGENT_KEY}" \

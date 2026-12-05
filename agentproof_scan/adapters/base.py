@@ -78,6 +78,9 @@ class AgentConfigError(Exception):
         "auth_missing_env",  # 헤더가 참조하는 환경변수 미설정
         "config_not_mapping",  # --agent-config 가 매핑이 아님
         "config_error",  # 그 외 설정 오류
+        "target_scheme",  # url 이 http/https 가 아님
+        "remote_not_acknowledged",  # 원격 대상인데 --allow-remote 없음
+        "auth_over_cleartext",  # 원격 대상 + 인증 헤더 + http(평문)
     )
 
     def __init__(self, message, reason="config_error"):
