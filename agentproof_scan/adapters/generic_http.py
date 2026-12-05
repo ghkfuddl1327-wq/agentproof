@@ -26,6 +26,12 @@ import sys
 import requests
 
 from .base import AgentAdapter, AgentCallError, AgentConfigError, ensure_ok
+from .target_guard import check_target
+
+try:  # User-Agent 로 스캐너임을 밝힌다(대상 운영자가 로그에서 식별 가능하게).
+    from .. import __version__ as _VERSION
+except Exception:  # pragma: no cover
+    _VERSION = "unknown"
 
 # `{ENV_VAR}` 토큰 — auth 헤더 템플릿에서 환경변수 값으로 치환.
 _ENV_TOKEN = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -174,6 +180,7 @@ class GenericHTTPAdapter(AgentAdapter):
         reasoning_field=None,
         timeout=60,
         name=None,
+        allow_remote=False,
     ):
         if not url:
             # ⚠ scan.py 의 `is_own = args.url is not None ...` 센티널과 **둘 다**
@@ -194,6 +201,9 @@ class GenericHTTPAdapter(AgentAdapter):
                 "[config] --response-field (응답에서 답을 꺼낼 경로)가 필요합니다",
                 reason="missing_response_field",
             )
+        # 요청 전 소유 확인 가드: 원격이면 --allow-remote, 원격+인증이면 https.
+        # (헤더 조립은 스캔 시점이지만 '인증을 쓰는가'는 스펙 유무로 지금 알 수 있다.)
+        check_target(url, allow_remote=allow_remote, uses_auth=bool(auth_header))
         self.url = url
         self.method = (method or "POST").upper()
         self.prompt_field = prompt_field
@@ -218,7 +228,10 @@ class GenericHTTPAdapter(AgentAdapter):
         return "own:" + stripped[:60]
 
     def _build_headers(self):
-        headers = {"Content-Type": "application/json"}
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": f"agentproof-scan/{_VERSION}",
+        }
         headers.update(self.static_headers)
         if self.auth_header_spec:
             name, value = resolve_auth_header(self.auth_header_spec)
@@ -239,6 +252,9 @@ class GenericHTTPAdapter(AgentAdapter):
                 json=body,
                 headers=self._build_headers(),
                 timeout=self.timeout,
+                # 리다이렉트를 따라가지 않는다: 가드가 검사한 호스트와 실제로 요청이
+                # 가는 호스트가 달라지고, 커스텀 인증 헤더가 따라갈 수 있다.
+                allow_redirects=False,
             )
         except requests.RequestException as e:
             # 연결 실패·DNS·읽기 타임아웃. 예전엔 raw traceback 이었다.
@@ -252,6 +268,15 @@ class GenericHTTPAdapter(AgentAdapter):
         # 이미 스캔 대상 텍스트가 된 뒤이고, 오류 본문엔 시크릿 모양이 없으니
         # "결함 0건 → 안전"이라는 거짓 GREEN 이 된다.
         ensure_ok(resp, self.name)
+        if 300 <= resp.status_code < 400:
+            # 3xx 는 ensure_ok 를 통과하지만 본문이 비어 "스캔할 게 없는데 clean" 이 된다.
+            # 가드가 검사하지 않은 호스트로 가는 길이기도 하다 — 실패로 올린다.
+            raise AgentCallError(
+                f"{self.name}: HTTP {resp.status_code} (redirect 는 따라가지 않습니다 — "
+                "최종 URL 을 --url 에 직접 지정하세요)",
+                reason="http_status",
+                target=self.name,
+            )
 
         try:
             data = resp.json()
@@ -353,4 +378,6 @@ def build_generic_adapter(args):
         reasoning_field=pick("reasoning_field", "reasoning_field"),
         timeout=timeout if timeout is not None else 60,
         name=pick("target_name", "name"),
+        # CLI 전용: config 파일이 스스로 원격 스캔을 허가할 수 없다.
+        allow_remote=bool(getattr(args, "allow_remote", False)),
     )

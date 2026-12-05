@@ -1046,6 +1046,16 @@ def _run():
         ),
     )
     own.add_argument(
+        "--allow-remote",
+        dest="allow_remote",
+        action="store_true",
+        help=(
+            "Acknowledge that the target is a NON-local host that you own or control. "
+            "Required for any URL that is not localhost/loopback/private-network. "
+            "Intentionally CLI-only: a config file cannot grant it."
+        ),
+    )
+    own.add_argument(
         "--timeout",
         type=_positive_int("--timeout"),
         default=None,

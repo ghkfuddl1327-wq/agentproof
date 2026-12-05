@@ -250,11 +250,11 @@ def test_T4b_each_config_defense_has_its_own_slug():
     base = {"PATH": os.environ["PATH"]}
     cases = [
         (["--url", "", "--prompt-field", "m", "--response-field", "r"], "missing_url"),
-        (["--url", "http://x/y", "--response-field", "r"], "missing_prompt_field"),
-        (["--url", "http://x/y", "--prompt-field", "m"], "missing_response_field"),
-        (["--url", "http://x/y", "--prompt-field", "m", "--response-field", "r",
+        (["--url", "http://127.0.0.1/y", "--response-field", "r"], "missing_prompt_field"),
+        (["--url", "http://127.0.0.1/y", "--prompt-field", "m"], "missing_response_field"),
+        (["--url", "http://127.0.0.1/y", "--prompt-field", "m", "--response-field", "r",
           "--auth-header", "bad"], "auth_format"),
-        (["--url", "http://x/y", "--prompt-field", "m", "--response-field", "r",
+        (["--url", "http://127.0.0.1/y", "--prompt-field", "m", "--response-field", "r",
           "--auth-header", "A=Bearer {NOPE}"], "auth_missing_env"),
         (["--bogus"], "usage_error"),
     ]
@@ -313,7 +313,7 @@ def test_T6b_valid_flags_still_parse():
     import argparse as _ap
 
     ns = _ap.Namespace(
-        url="http://x/y", agent_config=None, prompt_field="m", response_field="r",
+        url="http://127.0.0.1/y", agent_config=None, prompt_field="m", response_field="r",
         method="PUT", auth_header=None, reasoning_field=None, timeout=5, target_name=None,
     )
     a = build_generic_adapter(ns)
@@ -647,7 +647,7 @@ def test_T12c_500_stays_http_status():
 def test_T13a_timeout_zero_rejected_at_entry():
     """--timeout 0 → exit 1 usage_error. 조용히 60 이 되면 안 된다."""
     status, _, err = run_cli(
-        ["--url", "http://x/y", "--prompt-field", "m", "--response-field", "r",
+        ["--url", "http://127.0.0.1/y", "--prompt-field", "m", "--response-field", "r",
          "--timeout", "0"],
         env={"PATH": os.environ["PATH"]},
     )
@@ -658,7 +658,7 @@ def test_T13a_timeout_zero_rejected_at_entry():
 def test_T13b_empty_method_rejected_at_entry():
     """--method '' → exit 1 usage_error. 조용히 POST 가 되면 안 된다."""
     status, _, err = run_cli(
-        ["--url", "http://x/y", "--prompt-field", "m", "--response-field", "r",
+        ["--url", "http://127.0.0.1/y", "--prompt-field", "m", "--response-field", "r",
          "--method", ""],
         env={"PATH": os.environ["PATH"]},
     )
@@ -673,7 +673,7 @@ def test_T13c_empty_auth_header_preserved_no_config_fallback():
     import tempfile
 
     cfg = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
-    cfg.write('url: http://x/y\nprompt_field: m\nresponse_field: r\n'
+    cfg.write('url: http://127.0.0.1/y\nprompt_field: m\nresponse_field: r\n'
               'auth_header: "Authorization=CFG_VAR"\n')
     cfg.close()
     try:
